@@ -16,6 +16,8 @@ receipts otherwise remain ordinary text/TSV. It is a data-only registration
 candidate, not a claimed deployed job. A controller must register it with the
 pinned owner, supply verified absolute git/make/checkout paths, bind the exact
 source commit and retained stage hashes, and arrange independent ai-ci acceptance.
+The candidate also requires the absolute qualified ICK executable; its build
+stage passes that exact producer to make instead of inheriting a stock compiler.
 The source-identity stage captures the actual head; its successful process exit
 alone cannot establish equality with the controller's requested pin.
 
