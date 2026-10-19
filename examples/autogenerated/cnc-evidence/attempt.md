@@ -24,6 +24,15 @@ production implementation and this small reproducible fixture generator. It does
 not claim an Idriç compiler run or invent compilable Idriç syntax. No Idriç,
 Grease, Ick or Cat Food entrypoint was installed in this disposable host's PATH.
 
+BACKLOG-REPAIR-02 repairs that historical compiler boundary. The maintained
+Makefile now requires an explicit ICK executable for all four owned C programs;
+there is no ambient cc fallback. The native workflow qualifies immutable
+ai-ci/ick-host 903b2cb27ea572c9c6cb2ffa9f39e0fbf06ec9f8 before executing the
+unchanged tests, examples and public postprocessor command. New exact-head
+hosted execution is required; historical stock-compiler results are not renamed
+as ICK acceptance. Controller, external-service and physical evidence remain
+separate.
+
 The generator is a fixture author, not an independent acceptance owner. It
 produces input text first, re-reads it with the public parser, then runs the
 planner and emits traces, metrics and SVG plots. `tests/check.c` independently

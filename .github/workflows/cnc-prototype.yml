@@ -13,7 +13,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Qualify the pinned ICK native compiler
+        id: ick
+        uses: isomorphisms/ai-ci/ick-host@903b2cb27ea572c9c6cb2ffa9f39e0fbf06ec9f8
       - name: Build, independent checks, paired examples and algebraic experiments
-        run: make all test examples
+        run: make all test examples ICK="${{ steps.ick.outputs.compiler }}"
       - name: Validate generated examples through the public CLI
         run: ./build/gcode-plan linuxcnc examples/pneumatic-fitting/machine.sg examples/pneumatic-fitting/toolpath.sg build/fitting.ngc
