@@ -57,6 +57,7 @@ Geometric and kinematic singularity avoidance may later become explicit realizat
 - `docs/intention-stack.md` — the proposed levels and their relations;
 - `docs/semantic-views.md` — why track pieces, continuous rails, figures, paths, and machine motions form overlapping views rather than one erasing hierarchy;
 - `docs/adverbs.md` — Adriç clauses as scoped constraints on valid realizations;
+- [`docs/fulton-constraint-fibers.md`](docs/fulton-constraint-fibers.md) — worked intersection-theory results and the offline continuation handoff;
 - `examples/train-track/` — one semantic track lowered to PostScript and illustrative G-code.
 
 The syntax is exploratory. This repository deliberately postpones deciding whether every distinction belongs in a type system, an effect system, a module system, a constraint solver, or a family of intermediate representations.
@@ -86,10 +87,16 @@ The retained [five-axis/compliance research](docs/five-axis-schemes-and-complian
 and [linkage topology research](docs/linkage-topology-and-schemes.md) remain
 proposals alongside the measured implementation and algebraic findings.
 
-## Check the first example
+## Check the train-track examples
 
 ```sh
 sh checks/check-train-track.sh
 ```
 
-The check verifies ten semantic strokes, one PostScript and G-code source marker for each, exactly one working XY traversal per stroke, and pen-up travel. When Ghostscript is available it also parses the PostScript program. The same check runs in GitHub Actions.
+The straight fixture verifies ten semantic strokes, one PostScript and G-code
+source marker for each, exactly one working XY traversal per stroke, and pen-up
+travel. The [connected R–L fixture](examples/train-track/curved/README.md) verifies
+two complete rail traversals through piece joins. It checks the arc geometry,
+the error bound of the subdivided pen motions, and the association of every
+working move with its track, piece, stroke, and traversal. Ghostscript also
+executes the PostScript when available. The same checks run in GitHub Actions.

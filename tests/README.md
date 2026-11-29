@@ -13,11 +13,23 @@ unreachable poses, source identifiers, bad units, NaN and invalid directions.
 An additional fixed-obstruction case is unreachable for head5 but feasible for
 the same relative toolpath with hybrid12's moving workpiece and secondary carriage.
 
-G-code checks independently parse every emitted motion for both supplied example
-paths, reconstruct its physical tip/direction from printed axis coordinates,
-check time words and count/source association. This establishes the emitted
-subset's numeric consistency; it does not replace LinuxCNC's interpreter or a
-configured machine simulator.
+The independent replay checks freshly emitted and retained XYZBC programs for
+both example paths. It reads the initial joint declaration and each printed
+motion, checks block number and source object, operation and role, and
+reconstructs tip and direction with scalar equations. It samples 63 interior
+points of each decoded joint line against the nominal position and direction
+corridor. It derives block time from the printed inverse-time word and checks
+the source duration and reference quintic derivative limits in native axis units.
+
+Both diagnostic baselines reach the same endpoint poses. Their retained
+commented motions exceed the corridor at N3640 and N4030 for the tee fitting and
+N210 for the twisted-surface fixture. The corresponding continuous programs pass
+these checks. Three additional controls change the initial position, source
+operation, or inverse-time feed while preserving the other fields.
+
+These checks establish sampled consistency of the printed programs under the
+defined model. The production interval certificate covers points between the
+samples and modeled clearance. Controller runtime remains unqualified.
 
 One child-process regression deliberately sends an unreachable pose to the real
 CLI. Its `FAIL code=2` diagnostic is expected: the test requires that exit code

@@ -25,7 +25,7 @@ receipts, avoiding a self-referential source digest.
 |---|---|
 | C tests and independent scalar equations | Disposable x86_64 Linux host |
 | LinuxCNC equation parity | Pinned 5axiskins source formulas with explicit convention conversion |
-| G-code round trip | Independent parser of the emitted XYZBC subset |
+| G-code round trip | Parsed XYZBC source identities, timing, endpoints and sampled interiors of retained and fresh output |
 | Continuous collision/corridor bounds | Idealized modeled tool/housing/part/fixture, double precision |
 | Velocity/acceleration/jerk peaks | Reference rest-to-rest quintic, not controller measurements |
 | GitHub workflow | Exact PR source head checkout; inspect its actual run separately |

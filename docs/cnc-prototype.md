@@ -12,10 +12,13 @@ intact; CNC blocks retain their high-level object and operation identifiers.
 
 ## Build and run
 
-Requirements on a Linux build host: a C11 compiler, make, libc and libm. The tests
-also exercise POSIX temporary files and child-process exits. From an arbitrary
-launch directory, invoke make with `-C` and the absolute verified checkout path:
-`make -C /absolute/verified/checkout all test examples`.
+The Linux host build requires a qualified ICK C compiler, make, libc and
+libm. The tests also exercise POSIX temporary files and child-process exits.
+Use the absolute verified checkout and compiler paths:
+
+```text
+make -C /absolute/verified/checkout all test examples ICK=/absolute/qualified/ick/compiler
+```
 
 The native program interface is:
 
@@ -25,18 +28,17 @@ The native program interface is:
 ```
 
 All arguments are file paths. Use verified absolute paths for an arbitrary launch
-directory. `linuxcnc` supports `head5`; `trace` supports both modeled machines.
+directory. `linuxcnc` supports `head5` and `trace` supports both modeled machines.
 `make examples` regenerates inputs, G-code, TSV traces, measured comparisons,
-reference time simulations, configuration-space projections and algebraic
-results. `make test` runs independent scalar forward checks and G-code parsing.
-`make sanitize` rebuilds tests with address and undefined-behavior sanitizers.
-On this host LeakSanitizer cannot inspect `/proc/.../task`; address/undefined
-checks were run with `ASAN_OPTIONS=detect_leaks=0`. Leak checking is NOT_RUN.
+reference time simulations, configuration-space projections and algebraic results.
+`make test` includes an independent replay of the printed XYZBC blocks against
+the input source identities, initial pose, reference timing and modeled corridor.
+Its internal samples are distinct from the planner's continuous interval bounds.
 
-Ick and Grease were not installed on this disposable build host. This is an
-explicit native-C prototype build receipt, not an Ick or managed-target build.
-The request's selected C language is honored; no alternate shell implementation
-or mobile compilation procedure is introduced.
+The GitHub workflow pins the ICK host action and builds with its qualified
+compiler path. The historical GCC, sanitizer and LeakSanitizer observations
+remain identified by their compiler and host in
+[evidence/verification.tsv](../evidence/verification.tsv).
 
 ## Input contract
 

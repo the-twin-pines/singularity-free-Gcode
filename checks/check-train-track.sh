@@ -81,3 +81,5 @@ if command -v gs >/dev/null 2>&1; then
 fi
 
 printf '%s\n' "train-track checks passed"
+
+python3 "$root/checks/check-curved-track.py"

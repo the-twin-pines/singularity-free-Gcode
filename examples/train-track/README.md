@@ -80,3 +80,5 @@ Without the object and source map, these become error-prone coordinate surgery o
 ## Next example
 
 The next, less trivial object should model Danny Calegari's left- and right-turning track pieces. A sequence such as `R R L R …` carries connectivity, orientation, and endpoint holonomy before it is rendered as PostScript curves or lowered to machine motion.
+See the [connected R–L example](curved/README.md) for that assembly and its
+continuous rail traversals.

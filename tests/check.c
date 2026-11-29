@@ -132,25 +132,143 @@ static void check_forward_and_jacobian(void) {
     CHECK(sg_analyze(&machine,joint,0,1).rank<5);
 }
 
-static void check_gcode_independently(const sg_machine *machine, const sg_toolpath *path, const sg_plan *plan) {
-    FILE *output = tmpfile(); sg_diagnostic diagnostic = {0}; CHECK(output!=NULL); if (!output) return;
-    CHECK(!sg_write_linuxcnc(output,machine,path,plan,&diagnostic)); rewind(output);
-    char line[1024]; int moves = 0, inverse_time = 0, exact_stop = 0;
-    while (fgets(line,sizeof line,output)) {
-        if (!strcmp(line,"G93\n")) inverse_time = 1;
-        if (strstr(line,"G61")) exact_stop = 1;
-        if (line[0] != 'N') continue;
-        int block; double x,y,z,b,c,feed; char remainder;
-        CHECK(sscanf(line,"N%d G1 X%lf Y%lf Z%lf B%lf C%lf F%lf %c",&block,&x,&y,&z,&b,&c,&feed,&remainder)==7);
-        ++moves; CHECK(block==moves*10 && feed>0);
-        double joint[SG_AXES] = {x,y,z,b*SG_PI/180,c*SG_PI/180};
-        sg_pose expected = independent_forward(machine,joint);
-        CHECK(distance(expected.position,path->points[moves].pose.position)<1e-7);
-        CHECK(distance(expected.direction,path->points[moves].pose.direction)<1e-8);
-        double required = sg_segment_seconds(machine,plan->configuration[moves-1].joint,joint,path->points[moves].seconds)/(1+1e-9);
-        CHECK(60/feed+1e-7>=required);
+enum replay_result {
+    REPLAY_OK, REPLAY_FORMAT, REPLAY_INITIAL, REPLAY_SOURCE, REPLAY_ENDPOINT,
+    REPLAY_INTERIOR, REPLAY_TIME
+};
+
+static int read_exact(FILE *input, const char *expected) {
+    char line[1024];
+    return fgets(line,sizeof line,input) && !strcmp(line,expected);
+}
+
+static int read_move(const char *line, int point, double *joints, double *feed) {
+    int block, end = -1;
+    if (sscanf(line,"N%d G1 X%lf Y%lf Z%lf B%lf C%lf F%lf%n",&block,
+        &joints[0],&joints[1],&joints[2],&joints[3],&joints[4],feed,&end) != 7 ||
+        end < 0 || strcmp(line+end,"\n") || block != point*10 || !isfinite(*feed) || *feed <= 0)
+        return 0;
+    for (int axis = 0; axis < 5; ++axis) {
+        if (!isfinite(joints[axis])) return 0;
     }
-    CHECK(moves==path->count-1 && inverse_time && exact_stop);
+    joints[3] *= SG_PI/180;
+    joints[4] *= SG_PI/180;
+    return 1;
+}
+
+static int endpoint_matches(const sg_machine *machine, const sg_waypoint *target,
+                            const double *joints) {
+    sg_pose actual = independent_forward(machine,joints);
+    return distance(actual.position,target->pose.position) < 1e-7 &&
+        distance(actual.direction,target->pose.direction) < 1e-8;
+}
+
+static sg_vector lerp(sg_vector first, sg_vector second, double fraction) {
+    return (sg_vector){first.x+(second.x-first.x)*fraction,
+        first.y+(second.y-first.y)*fraction, first.z+(second.z-first.z)*fraction};
+}
+
+/* Independent samples of the rounded, decoded joint line. The planner's
+   interval certificates still own the continuous bounds between samples. */
+static int sampled_corridor(const sg_machine *machine, const sg_waypoint *first,
+                            const sg_waypoint *second, const double *start,
+                            const double *finish) {
+    for (int sample = 1; sample < 64; ++sample) {
+        double fraction = sample/64.0;
+        double joints[SG_AXES] = {0};
+        for (int axis = 0; axis < 5; ++axis)
+            joints[axis] = start[axis]+fraction*(finish[axis]-start[axis]);
+        sg_vector tip = lerp(first->pose.position,second->pose.position,fraction);
+        sg_vector direction = lerp(first->pose.direction,second->pose.direction,fraction);
+        double norm = hypot(hypot(direction.x,direction.y),direction.z);
+        if (!(norm > 0)) return 0;
+        direction.x /= norm;
+        direction.y /= norm;
+        direction.z /= norm;
+        sg_pose actual = independent_forward(machine,joints);
+        if (distance(actual.position,tip) > machine->position_tolerance ||
+            distance(actual.direction,direction) > machine->direction_tolerance)
+            return 0;
+    }
+    return 1;
+}
+
+/* Peak factors for the declared rest-to-rest quintic. Read time from the
+   exact inverse-time word and compare in the model's native axis units. */
+static int reference_time_valid(const sg_machine *machine, const double *start,
+                                const double *finish, double nominal, double feed) {
+    double duration = 60/feed + 1e-8;
+    if (!isfinite(duration) || duration < nominal || duration > 1e4 + 1e-8)
+        return 0;
+    for (int axis = 0; axis < 5; ++axis) {
+        const sg_axis *limits = &machine->axes[axis];
+        double displacement = fabs(finish[axis]-start[axis]);
+        if (displacement*1.875/duration > limits->velocity ||
+            displacement*(10/sqrt(3.0))/(duration*duration) > limits->acceleration ||
+            displacement*60/(duration*duration*duration) > limits->jerk)
+            return 0;
+    }
+    return 1;
+}
+
+static enum replay_result replay_linuxcnc(FILE *input, const sg_machine *machine,
+                                          const sg_toolpath *path) {
+    char line[1024], expected[1024];
+    for (int comment = 0; comment < 4; ++comment) {
+        if (!fgets(line,sizeof line,input) || line[0] != '(' || !strstr(line,")\n"))
+            return REPLAY_FORMAT;
+    }
+    if (!read_exact(input,"G21 G90 G17 G40 G49 G80 G54 G61\n") || !read_exact(input,"G93\n"))
+        return REPLAY_FORMAT;
+    snprintf(expected,sizeof expected,"S%.10f M3\n",machine->spindle_rpm);
+    if (!read_exact(input,expected)) return REPLAY_FORMAT;
+
+    double previous[SG_AXES] = {0};
+    int end = -1;
+    if (!fgets(line,sizeof line,input) || sscanf(line,"(INITIAL X%lf Y%lf Z%lf B%lf C%lf%n",
+        &previous[0],&previous[1],&previous[2],&previous[3],&previous[4],&end) != 5 ||
+        end < 0 || strcmp(line+end," - no positioning move emitted)\n"))
+        return REPLAY_INITIAL;
+    previous[3] *= SG_PI/180;
+    previous[4] *= SG_PI/180;
+    for (int axis = 0; axis < 5; ++axis) {
+        if (!isfinite(previous[axis]) || fabs(previous[axis]-machine->axes[axis].initial) > 1e-8)
+            return REPLAY_INITIAL;
+    }
+    if (!endpoint_matches(machine,&path->points[0],previous)) return REPLAY_INITIAL;
+
+    for (int point = 1; point < path->count; ++point) {
+        const sg_waypoint *target = &path->points[point];
+        snprintf(expected,sizeof expected,"(source %d %s %s %s)\n",point,
+            target->object,target->operation,target->cutting?"cut":"travel");
+        if (!read_exact(input,expected)) return REPLAY_SOURCE;
+
+        double next[SG_AXES] = {0}, feed;
+        if (!fgets(line,sizeof line,input) || !read_move(line,point,next,&feed))
+            return REPLAY_FORMAT;
+        if (!endpoint_matches(machine,target,next)) return REPLAY_ENDPOINT;
+        if (!sampled_corridor(machine,&path->points[point-1],target,previous,next))
+            return REPLAY_INTERIOR;
+        if (!reference_time_valid(machine,previous,next,target->seconds,feed))
+            return REPLAY_TIME;
+        memcpy(previous,next,sizeof previous);
+    }
+
+    if (!read_exact(input,"M5\n") || !read_exact(input,"M9\n") ||
+        !read_exact(input,"G94 F100\n") || !read_exact(input,"M2\n") ||
+        fgetc(input) != EOF || ferror(input))
+        return REPLAY_FORMAT;
+    return REPLAY_OK;
+}
+
+static void check_gcode_independently(const sg_machine *machine, const sg_toolpath *path, const sg_plan *plan) {
+    FILE *output = tmpfile();
+    CHECK(output!=NULL);
+    if (!output) return;
+    sg_diagnostic diagnostic = {0};
+    CHECK(!sg_write_linuxcnc(output,machine,path,plan,&diagnostic));
+    rewind(output);
+    CHECK(replay_linuxcnc(output,machine,path)==REPLAY_OK);
     fclose(output);
 }
 
@@ -307,6 +425,79 @@ static void check_parsers_and_refusal(void) {
     unlink(source); unlink(destination); rmdir(folder); free(path);
 }
 
+/* The retained negative example contains only commented motions after M2.
+   Compare the same endpoint poses against the continuous output, then check
+   the exact edges where these different joint lines leave the corridor. */
+static void check_baseline_independently(FILE *input, const sg_machine *machine,
+                                        const sg_toolpath *path,
+                                        const int *bad_points, int bad_count) {
+    CHECK(read_exact(input,"(FAILED PRINCIPAL BASELINE - diagnostic G-code listing only)\n"));
+    CHECK(read_exact(input,"M2\n"));
+    CHECK(read_exact(input,"(G21 G90 G17 G40 G49 G80 G54 G61 G93)\n"));
+    double previous[SG_AXES] = {0};
+    for (int axis = 0; axis < 5; ++axis) previous[axis] = machine->axes[axis].initial;
+    char line[1024], source[1024];
+    int failures_found = 0;
+    for (int point = 1; point < path->count; ++point) {
+        const sg_waypoint *target = &path->points[point];
+        snprintf(source,sizeof source,"(source %d %s %s)\n",point,target->object,target->operation);
+        int source_matches = read_exact(input,source);
+        CHECK(source_matches);
+        if (!source_matches) return;
+        int parenthesized = fgets(line,sizeof line,input) && line[0]=='(';
+        char *ending = parenthesized ? strrchr(line,')') : NULL;
+        CHECK(ending && !strcmp(ending,")\n"));
+        if (!ending || strcmp(ending,")\n")) return;
+        strcpy(ending,"\n");
+        double next[SG_AXES] = {0}, feed;
+        int parsed = read_move(line+1,point,next,&feed);
+        CHECK(parsed);
+        if (!parsed) return;
+        CHECK(endpoint_matches(machine,target,next));
+        if (!sampled_corridor(machine,&path->points[point-1],target,previous,next)) {
+            CHECK(failures_found < bad_count && point == bad_points[failures_found]);
+            ++failures_found;
+        }
+        memcpy(previous,next,sizeof previous);
+    }
+    CHECK(failures_found == bad_count);
+    CHECK(fgetc(input)==EOF && !ferror(input));
+}
+
+static void check_replay_refusals(FILE *retained, const sg_machine *machine,
+                                  const sg_toolpath *path) {
+    const struct {
+        const char *prefix, *replacement;
+        enum replay_result result;
+    } controls[] = {
+        {"(INITIAL ", "(INITIAL X1.0000000000 Y0.0000000000 Z130.0000000000 B0.0000000000 C0.0000000000 - no positioning move emitted)\n",
+            REPLAY_INITIAL},
+        {"(source 1 ", "(source 1 tee-fitting wrong-operation travel)\n", REPLAY_SOURCE},
+        {"N10 ", "N10 G1 X1.1635118121 Y0.0000000000 Z129.9915385542 B0.8333333333 C0.0000000000 F6000.0000000000\n",
+            REPLAY_TIME},
+    };
+    for (size_t control = 0; control < sizeof controls/sizeof *controls; ++control) {
+        FILE *mutation = tmpfile();
+        CHECK(mutation != NULL);
+        if (!mutation) return;
+        rewind(retained);
+        char line[1024];
+        int replacements = 0;
+        while (fgets(line,sizeof line,retained)) {
+            if (!strncmp(line,controls[control].prefix,strlen(controls[control].prefix))) {
+                fputs(controls[control].replacement,mutation);
+                ++replacements;
+            } else {
+                fputs(line,mutation);
+            }
+        }
+        CHECK(replacements == 1 && !ferror(retained) && !ferror(mutation));
+        rewind(mutation);
+        CHECK(replay_linuxcnc(mutation,machine,path) == controls[control].result);
+        fclose(mutation);
+    }
+}
+
 static void check_primary_examples(void) {
     const char *directories[] = {"examples/pneumatic-fitting", "examples/twisted-surface"};
     sg_toolpath *path = malloc(sizeof *path); sg_plan *plan = malloc(sizeof *plan);
@@ -326,6 +517,27 @@ static void check_primary_examples(void) {
             CHECK(distance(pose.direction,path->points[point].pose.direction)<1e-8);
         }
         check_gcode_independently(&machine,path,plan);
+        snprintf(filename,sizeof filename,"%s/continuous.ngc",directories[example]);
+        FILE *retained = fopen(filename,"r");
+        CHECK(retained != NULL);
+        if (retained) {
+            CHECK(replay_linuxcnc(retained,&machine,path) == REPLAY_OK);
+            if (example == 0) check_replay_refusals(retained,&machine,path);
+            fclose(retained);
+        }
+
+        snprintf(filename,sizeof filename,"%s/baseline-diagnostic.ngc",directories[example]);
+        FILE *baseline = fopen(filename,"r");
+        CHECK(baseline != NULL);
+        if (baseline) {
+            const int fitting_edges[] = {364,403};
+            const int surface_edges[] = {21};
+            if (example == 0)
+                check_baseline_independently(baseline,&machine,path,fitting_edges,2);
+            else
+                check_baseline_independently(baseline,&machine,path,surface_edges,1);
+            fclose(baseline);
+        }
     }
     free(path); free(plan);
 }
