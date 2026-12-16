@@ -2,7 +2,7 @@ name: CNC prototype
 on:
   pull_request:
   push:
-    branches: [main, sun/gcode-singularities-01]
+    branches: [singularity-free-Gcode, sun/gcode-singularities-01]
 permissions:
   contents: read
 jobs:
